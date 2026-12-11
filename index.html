@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Broker Quickpay Doctor - AamirTechs</title>
+<style>
+:root{--navy:#0b1f3a;--gold:#d4a72c;--bg:#f6f8fb;--ink:#1c2733;--muted:#5b6b7c;--line:#d9e1ea}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:28px 20px;border-bottom:4px solid var(--gold)}
+header .wrap{max-width:880px;margin:0 auto}
+header h1{margin:0 0 6px;font-size:1.6rem}
+header p{margin:0;color:#c8d4e4}
+main{max-width:880px;margin:24px auto;padding:0 20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(11,31,58,.08)}
+label{display:block;font-weight:600;margin:14px 0 6px}
+.card>label:first-child{margin-top:0}
+textarea{width:100%;min-height:180px;padding:10px;border:1px solid var(--line);border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+textarea.small{min-height:110px}
+input[type=text],input[type=number],select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:.95rem;width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:4px}
+.grid label{margin:0 0 6px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+button{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:.95rem;cursor:pointer}
+button.alt{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+button.gold{background:var(--gold);color:#0b1f3a;font-weight:600}
+pre{background:#0b1f3a;color:#eef3f9;border-radius:8px;padding:16px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;min-height:60px;font-size:.85rem}
+footer{max-width:880px;margin:0 auto 32px;padding:0 20px;color:var(--muted);font-size:.9rem}
+footer a{color:var(--navy)}
+.hint{color:var(--muted);font-size:.85rem;margin-top:6px;font-weight:400}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>Broker Quickpay Doctor</h1><p>Audit a broker payment and quick-pay CSV export for fees above a cap, quick pay that costs more than factoring, late payments, duplicate payments, and fees on factored invoices.</p></div></header>
+<main><div class="card">
+<label for="file">Input CSV file</label>
+<input type="file" id="file" accept=".csv,text/csv">
+<label for="input">Or paste the broker payment and quick-pay export CSV</label>
+<textarea id="input" spellcheck="false" placeholder="Paste a broker payment CSV here, or load the sample."></textarea>
+<label>Options</label>
+<div class="grid">
+<div><label for="opt-feecap">Fee cap percent <span class="hint">(--fee-cap)</span></label><input type="text" id="opt-feecap" value="3"></div>
+<div><label for="opt-factor">Factor rate percent <span class="hint">(--factor-rate)</span></label><input type="text" id="opt-factor" value="3"></div>
+<div><label for="opt-asof">As of date <span class="hint">(--as-of, blank means today)</span></label><input type="text" id="opt-asof" value="2026-11-18" placeholder="2026-11-18"></div>
+<div><label for="opt-format">Output <span class="hint">(--json)</span></label><select id="opt-format"><option value="text">Text</option><option value="json">JSON</option></select></div>
+<div><label for="opt-check">Check <span class="hint">(--check)</span></label><select id="opt-check"><option value="off">Off</option><option value="check">Check</option><option value="strict">Check, strict (--strict)</option></select></div>
+</div>
+<div class="row"><button class="gold" id="run" type="button">Run check</button><button class="alt" id="sample" type="button">Load sample</button><button class="alt" id="download" type="button">Download report</button></div>
+<label for="out">Report</label>
+<pre id="out">Your report will appear here.</pre>
+</div></main>
+<footer>
+<p>Built by AamirTechs. <a href="https://aamirtechs.github.io/">All tools</a> | <a href="https://github.com/aamirtechs/broker-quickpay-doctor">Source</a></p>
+<p>Privacy: this tool runs 100% in your browser, nothing is uploaded.</p>
+</footer>
+<script id="core">
+// here, and timestamps are {micro, y, mo, d, h, mi}: BigInt microseconds
+// since the epoch (the UTC instant) plus the wall-clock fields as written,
+// which is what strftime in the CLI reports.
+var PY_WS_CLASS = "\\t\\n\\v\\f\\r \\x1c-\\x1f\\x85\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+var PY_STRIP_RE = new RegExp("^[" + PY_WS_CLASS + "]+|[" + PY_WS_CLASS + "]+$", "g");
+function pyStrip(s) { return String(s).replace(PY_STRIP_RE, ""); }
+function cpLen(s) { return Array.from(String(s)).length; }
+function padRightCp(s, w) {
+  s = String(s);
+  var n = cpLen(s);
+  while (n < w) { s += " "; n++; }
+  return s;
+}
+function padLeftCp(s, w) {
+  s = String(s);
+  var n = cpLen(s);
+  while (n < w) { s = " " + s; n++; }
+  return s;
+}
+function truncCp(s, n) { return Array.from(String(s)).slice(0, n).join(""); }
+function cmpPyStr(a, b) {
+  var aa = Array.from(String(a)), bb = Array.from(String(b));
+  var n = Math.min(aa.length, bb.length);
+  for (var i = 0; i < n; i++) {
+    var ca = aa[i].codePointAt(0), cb = bb[i].codePointAt(0);
+    if (ca !== cb) return ca < cb ? -1 : 1;
+  }
+  if (aa.length === bb.length) return 0;
+  return aa.length < bb.length ? -1 : 1;
+}
+var NON_PRINTABLE_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Zs}]/u;
+function pyIsPrintable(ch, cp) {
+  if (cp === 0x20) return true;
+  return !NON_PRINTABLE_RE.test(ch);
+}
+function hexPad(cp, w) {
+  var h = cp.toString(16);
+  while (h.length < w) h = "0" + h;
+  return h;
+}
+function pyRepr(s) {
+  // Mirrors CPython repr() of a str.
+  s = String(s);
+  var quote = "'";
+  if (s.indexOf("'") >= 0 && s.indexOf('"') < 0) quote = '"';
+  var out = quote;
+  for (const ch of s) {
+    var cp = ch.codePointAt(0);
+    if (ch === quote || ch === "\\") out += "\\" + ch;
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (pyIsPrintable(ch, cp)) out += ch;
+    else if (cp < 0x100) out += "\\x" + hexPad(cp, 2);
+    else if (cp < 0x10000) out += "\\u" + hexPad(cp, 4);
+    else out += "\\U" + hexPad(cp, 8);
+  }
+  return out + quote;
+}
+// CSV parsing with CPython csv module semantics (lenient quoting, CR, LF or
+// CRLF row endings, quotes only special at the start of a field). A line
+// with no characters at all yields a zero-field row, like the csv module.
+function parseCsvRows(text) {
+  text = String(text).replace(/^\uFEFF/, "");
+  var rows = [], row = [], field = "";
+  var state = 0; // 0 = start of field, 1 = in field, 2 = in quoted field, 3 = quote seen in quoted field
+  var skipLF = false, touched = false;
+  function endField() { row.push(field); field = ""; }
+  function endRow() {
+    if (!touched && row.length === 0 && field === "") rows.push([]);
+    else { endField(); rows.push(row); }
+    row = []; touched = false;
+  }
+  for (var i = 0; i < text.length; i++) {
+    var ch = text[i];
+    if (skipLF) { skipLF = false; if (ch === "\n") continue; }
+    if (state === 2) {
+      if (ch === '"') state = 3;
+      else field += ch;
+      continue;
+    }
+    if (state === 3) {
+      if (ch === '"') { field += '"'; state = 2; continue; }
+      state = 1;
+    }
+    if (ch === ",") { endField(); state = 0; touched = true; continue; }
+    if (ch === "\r" || ch === "\n") {
+      endRow(); state = 0;
+      if (ch === "\r") skipLF = true;
+      continue;
+    }
+    if (state === 0 && ch === '"') { state = 2; touched = true; continue; }
+    field += ch; state = 1; touched = true;
+  }
+  if (state !== 0 || row.length > 0 || field !== "") endRow();
+  return rows;
+}
+function isLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
+var MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function validDate(y, mo, d) {
+  if (y < 1 || y > 9999 || mo < 1 || mo > 12 || d < 1) return false;
+  var dim = MONTH_DAYS[mo - 1] + (mo === 2 && isLeap(y) ? 1 : 0);
+  return d <= dim;
+}
+function daysFromCivil(y, m, d) {
+  var yy = m <= 2 ? y - 1 : y;
+  var era = Math.floor(yy / 400);
+  var yoe = yy - era * 400;
+  var mp = (m + 9) % 12;
+  var doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+  var doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+function p2(n) { return (n < 10 ? "0" : "") + n; }
+// Pure logic port of broker_quickpay_doctor.py. No DOM access in this
+// block. Money is BigInt cents (the CLI quantizes to cents with
+// ROUND_HALF_UP); fee cap and factor rate keep full Decimal shape
+// {c: BigInt coefficient, e: exponent, neg: bool} so messages print
+// them exactly like str(Decimal).
+function parseDecimalStr(s) {
+  // Mirrors decimal.Decimal(str): underscores between digits, an
+  // optional sign, digits with an optional point, optional exponent.
+  var t = pyStrip(String(s));
+  var m = /^([+-]?)(?:([0-9](?:_?[0-9])*)(?:\.([0-9](?:_?[0-9])*)?)?|\.([0-9](?:_?[0-9])*))(?:[eE]([+-]?[0-9](?:_?[0-9])*))?$/.exec(t);
+  if (!m) {
+    var low = t.toLowerCase();
+    if (low === "inf" || low === "+inf" || low === "infinity" || low === "+infinity") return { inf: 1, neg: false };
+    if (low === "-inf" || low === "-infinity") return { inf: -1, neg: true };
+    return null;
+  }
+  var intPart = (m[2] || "").replace(/_/g, "");
+  var fracPart = (m[3] !== undefined ? m[3] : (m[4] || "")).replace(/_/g, "");
+  var digits = intPart + fracPart;
+  var exp = (m[5] ? parseInt(m[5].replace(/_/g, ""), 10) : 0) - fracPart.length;
+  if (!isFinite(exp) || Math.abs(exp) > 100000 || digits.length > 100000) {
+    throw new Error("decimal value out of range");
+  }
+  return { c: BigInt(digits === "" ? "0" : digits), e: exp, neg: m[1] === "-" };
+}
+function decStr(d) {
+  // Mirrors str(Decimal).
+  if (d.inf) return (d.neg ? "-" : "") + "Infinity";
+  var digits = d.c.toString();
+  var sign = d.neg ? "-" : "";
+  var adjusted = d.e + digits.length - 1;
+  if (d.e <= 0 && adjusted >= -6) {
+    if (d.e === 0) return sign + digits;
+    var point = digits.length + d.e;
+    if (point > 0) return sign + digits.slice(0, point) + "." + digits.slice(point);
+    return sign + "0." + "0".repeat(-point) + digits;
+  }
+  var mant = digits.length === 1 ? digits : digits[0] + "." + digits.slice(1);
+  return sign + mant + "E" + (adjusted < 0 ? "-" : "+") + Math.abs(adjusted);
+}
+function decToCents(d) {
+  // quantize(CENT, ROUND_HALF_UP): ties away from zero. Returns
+  // {cents: BigInt signed, negZero: bool}.
+  if (d.inf) throw new Error("cannot quantize Infinity");
+  var shift = d.e + 2;
+  var cents;
+  if (shift >= 0) {
+    cents = d.c * (10n ** BigInt(shift));
+  } else {
+    var div = 10n ** BigInt(-shift);
+    var q = d.c / div, r = d.c % div;
+    if (r * 2n >= div) q += 1n;
+    cents = q;
+  }
+  if (d.neg) cents = -cents;
+  return { cents: cents, negZero: cents === 0n && d.neg };
+}
+function centsStr(cents, negZero) {
+  var neg = cents < 0n || negZero;
+  var a = cents < 0n ? -cents : cents;
+  var whole = a / 100n, frac = a % 100n;
+  return (neg ? "-" : "") + whole.toString() + "." + (frac < 10n ? "0" : "") + frac.toString();
+}
+function parseMoney(text) {
+  if (text === null || text === undefined) return null;
+  var cleaned = pyStrip(String(text)).split("$").join("").split(",").join("");
+  if (!cleaned) return null;
+  var d = parseDecimalStr(cleaned);
+  if (d === null) return null;
+  return decToCents(d);
+}
+function parseTerms(text) {
+  if (text === null || text === undefined) return null;
+  var t = pyStrip(String(text));
+  var m = /^([+-]?)([0-9](?:_?[0-9])*)$/.exec(t);
+  if (!m) return null;
+  var v = BigInt(m[2].replace(/_/g, ""));
+  return m[1] === "-" ? -v : v;
+}
+var TRUE_FLAGS = { "yes": 1, "y": 1, "true": 1, "1": 1 };
+var FALSE_FLAGS = { "no": 1, "n": 1, "false": 1, "0": 1, "": 1 };
+function parseFlag(text) {
+  if (text === null || text === undefined) return null;
+  var t = pyStrip(String(text)).toLowerCase();
+  if (TRUE_FLAGS[t]) return true;
+  if (FALSE_FLAGS[t]) return false;
+  return null;
+}
+function parseIsoDate(text) {
+  // date.fromisoformat plus the isoformat round-trip check in the CLI
+  // leaves exactly YYYY-MM-DD with a real calendar date.
+  if (text === null || text === undefined) return null;
+  var t = pyStrip(String(text));
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  if (!m) return null;
+  var y = +m[1], mo = +m[2], d = +m[3];
+  if (!validDate(y, mo, d)) return null;
+  return { y: y, mo: mo, d: d, days: daysFromCivil(y, mo, d) };
+}
+function isoDateStr(dt) {
+  var y = String(dt.y);
+  while (y.length < 4) y = "0" + y;
+  return y + "-" + p2(dt.mo) + "-" + p2(dt.d);
+}
+function Finding(load, rule, severity, message) {
+  return { load: load, rule: rule, severity: severity, message: message };
+}
+function findingStr(f) {
+  return f.load + " [" + f.severity + "] " + f.rule + ": " + f.message;
+}
+function findColumnCI(header, names) {
+  var lowered = header.map(function (n) { return pyStrip(n).toLowerCase(); });
+  for (var i = 0; i < names.length; i++) {
+    var idx = lowered.indexOf(names[i]);
+    if (idx >= 0) return header[idx];
+  }
+  return null;
+}
+function parseLoads(text, asOf) {
+  var findings = [], loads = [];
+  var rows = parseCsvRows(String(text).replace(/^\uFEFF+/, ""));
+  if (!rows.length) throw new Error("input is empty, no header row found");
+  var header = rows[0].map(function (n) { return pyStrip(n); });
+  function needColumn(names, label) {
+    var col = findColumnCI(header, names);
+    if (col === null) {
+      throw new Error("input has no " + label + " column (header is: " + header.join(", ") + ")");
+    }
+    return col;
+  }
+  var idColumn = needColumn(["load_id", "load", "id"], "load_id");
+  var brokerColumn = needColumn(["broker", "broker_name"], "broker");
+  var amountColumn = needColumn(["invoice_amount", "amount", "invoice_total"], "invoice_amount");
+  var invoiceDateColumn = findColumnCI(header, ["invoice_date", "invoiced", "date"]);
+  var paidDateColumn = findColumnCI(header, ["paid_date", "payment_date", "date_paid"]);
+  var methodColumn = findColumnCI(header, ["payment_method", "method", "pay_method"]);
+  var quickpayColumn = findColumnCI(header, ["quick_pay", "quickpay", "quick_pay_flag", "is_quick_pay"]);
+  var feeColumn = findColumnCI(header, ["quick_pay_fee", "quickpay_fee", "fee", "quick_pay_amount"]);
+  var termsColumn = findColumnCI(header, ["standard_terms_days", "terms_days", "terms", "net_terms"]);
+  for (var r = 1; r < rows.length; r++) {
+    var row = rows[r], lineNumber = r + 1;
+    if (!row.length || row.every(function (c) { return pyStrip(c) === ""; })) continue;
+    if (row.length !== header.length) {
+      findings.push(Finding("row " + lineNumber, "malformed-row", "error",
+        "row has " + row.length + " fields but the header has " + header.length + ", so the row was skipped"));
+      continue;
+    }
+    var cells = new Map();
+    for (var j = 0; j < header.length; j++) cells.set(header[j], pyStrip(row[j]));
+    function cell(col) { return col === null ? "" : (cells.has(col) ? cells.get(col) : ""); }
+    var loadId = cell(idColumn) || ("row " + lineNumber);
+    var rowFindings = [];
+    var broker = cell(brokerColumn);
+    if (!broker) {
+      rowFindings.push(Finding(loadId, "missing-broker", "error", "broker is missing, so the row was skipped"));
+    }
+    var amount = null;
+    var rawAmount = cell(amountColumn);
+    if (!rawAmount) {
+      rowFindings.push(Finding(loadId, "invalid-amount", "error", "invoice amount is missing, so the row was skipped"));
+    } else {
+      amount = parseMoney(rawAmount);
+      if (amount === null) {
+        rowFindings.push(Finding(loadId, "invalid-amount", "error",
+          "invoice amount " + pyRepr(rawAmount) + " is not a readable amount, so the row was skipped"));
+      } else if (amount.cents <= 0n) {
+        rowFindings.push(Finding(loadId, "invalid-amount", "error",
+          "invoice amount " + centsStr(amount.cents, amount.negZero) + " must be positive, so the row was skipped"));
+      }
+    }
+    var invoiceDate = null, paidDate = null;
+    if (invoiceDateColumn !== null && cell(invoiceDateColumn)) {
+      invoiceDate = parseIsoDate(cell(invoiceDateColumn));
+      if (invoiceDate === null) {
+        rowFindings.push(Finding(loadId, "invalid-date", "error",
+          "invoice date " + pyRepr(cell(invoiceDateColumn)) + " is not a valid ISO date YYYY-MM-DD, so the row was skipped"));
+      }
+    }
+    if (paidDateColumn !== null && cell(paidDateColumn)) {
+      paidDate = parseIsoDate(cell(paidDateColumn));
+      if (paidDate === null) {
+        rowFindings.push(Finding(loadId, "invalid-date", "error",
+          "paid date " + pyRepr(cell(paidDateColumn)) + " is not a valid ISO date YYYY-MM-DD, so the row was skipped"));
+      }
+    }
+    var fee = { cents: 0n, negZero: false };
+    if (feeColumn !== null && cell(feeColumn)) {
+      var parsedFee = parseMoney(cell(feeColumn));
+      if (parsedFee === null) {
+        rowFindings.push(Finding(loadId, "invalid-fee", "error",
+          "quick-pay fee " + pyRepr(cell(feeColumn)) + " is not a readable amount, so the row was skipped"));
+      } else if (parsedFee.cents < 0n) {
+        rowFindings.push(Finding(loadId, "invalid-fee", "error",
+          "quick-pay fee " + centsStr(parsedFee.cents, parsedFee.negZero) + " must not be negative, so the row was skipped"));
+      } else {
+        fee = parsedFee;
+      }
+    }
+    var terms = 30n;
+    if (termsColumn !== null && cell(termsColumn)) {
+      var parsedTerms = parseTerms(cell(termsColumn));
+      if (parsedTerms === null) {
+        rowFindings.push(Finding(loadId, "invalid-terms", "error",
+          "standard terms days " + pyRepr(cell(termsColumn)) + " is not a whole number, so the row was skipped"));
+      } else if (parsedTerms < 0n) {
+        rowFindings.push(Finding(loadId, "invalid-terms", "error",
+          "standard terms days " + parsedTerms.toString() + " must not be negative, so the row was skipped"));
+      } else {
+        terms = parsedTerms;
+      }
+    }
+    if (rowFindings.length) {
+      findings = findings.concat(rowFindings);
+      continue;
+    }
+    var quickPay = false;
+    if (quickpayColumn !== null) {
+      var parsedFlag = parseFlag(cell(quickpayColumn));
+      if (parsedFlag === null) {
+        findings.push(Finding(loadId, "unknown-quickpay-flag", "warning",
+          "quick-pay flag " + pyRepr(cell(quickpayColumn)) + " is not a recognised yes or no value, so the load was treated as not quick pay"));
+      } else {
+        quickPay = parsedFlag;
+      }
+    }
+    loads.push({
+      id: loadId, broker: broker, amountCents: amount.cents,
+      invoiceDate: invoiceDate, paidDate: paidDate,
+      method: methodColumn ? cell(methodColumn).toLowerCase() : "",
+      quickPay: quickPay, feeCents: fee.cents, terms: terms, line: lineNumber
+    });
+  }
+  return { loads: loads, findings: findings };
+}
+function feePercentHundredths(amountCents, feeCents) {
+  // (fee / amount * 100).quantize(CENT, ROUND_HALF_UP), in hundredths
+  // of a percent. Amount is always positive here.
+  if (amountCents === 0n) return 0n;
+  var num = feeCents * 10000n;
+  var q = num / amountCents, r = num % amountCents;
+  if (r * 2n >= amountCents) q += 1n;
+  return q;
+}
+function feeExceedsPercent(feeCents, amountCents, pct) {
+  // fee > amount * pct / 100, exact Decimal comparison.
+  if (pct.inf) return pct.inf < 0;
+  // feeCents/100 > amountCents/100 * pct.c*10^pct.e / 100
+  // <=> feeCents * 100 > amountCents * pct.c * 10^pct.e
+  var left = feeCents * 100n;
+  var right = amountCents * pct.c;
+  if (pct.e >= 0) right = right * (10n ** BigInt(pct.e));
+  else left = left * (10n ** BigInt(-pct.e));
+  return left > right;
+}
+function percentCostCents(amountCents, pct) {
+  // (amount * pct / 100).quantize(CENT, ROUND_HALF_UP), in cents.
+  if (pct.inf) throw new Error("cannot quantize Infinity");
+  // amountCents/100 * pct.c*10^pct.e / 100 dollars = amountCents *
+  // pct.c * 10^pct.e / 100 cents.
+  var num = amountCents * pct.c;
+  var shift = pct.e - 2;
+  if (shift >= 0) return num * (10n ** BigInt(shift));
+  var div = 10n ** BigInt(-shift);
+  var q = num / div, r = num % div;
+  if (r * 2n >= div) q += 1n;
+  return q;
+}
+var FACTORING_METHODS = { "factoring": 1, "factored": 1, "factor": 1 };
+function audit(loads, asOf, feeCap, factorRate) {
+  var findings = [];
+  var paidIds = new Set();
+  loads.forEach(function (load) {
+    var loadId = load.id;
+    if (load.paidDate !== null) {
+      if (paidIds.has(loadId)) {
+        findings.push(Finding(loadId, "duplicate-payment", "error",
+          "load " + loadId + " was already paid once, so this second payment looks like a duplicate"));
+      } else {
+        paidIds.add(loadId);
+      }
+    }
+    if (load.invoiceDate !== null && load.invoiceDate.days > asOf.days) {
+      findings.push(Finding(loadId, "future-invoice-date", "warning",
+        "invoice date " + isoDateStr(load.invoiceDate) + " is after the reference date " + isoDateStr(asOf)));
+    }
+    if (load.paidDate !== null && load.paidDate.days > asOf.days) {
+      findings.push(Finding(loadId, "future-paid-date", "warning",
+        "paid date " + isoDateStr(load.paidDate) + " is after the reference date " + isoDateStr(asOf)));
+    }
+    if (load.invoiceDate !== null && load.paidDate !== null && load.paidDate.days < load.invoiceDate.days) {
+      findings.push(Finding(loadId, "paid-before-invoice", "error",
+        "paid date " + isoDateStr(load.paidDate) + " is before invoice date " + isoDateStr(load.invoiceDate)));
+    }
+    if (FACTORING_METHODS[load.method]) {
+      if (load.feeCents > 0n) {
+        findings.push(Finding(loadId, "quickpay-fee-on-factored", "error",
+          "quick-pay fee " + centsStr(load.feeCents) + " was charged on a factored invoice, so the carrier paid twice for fast money"));
+      }
+    } else if (load.feeCents > 0n && !load.quickPay) {
+      findings.push(Finding(loadId, "fee-without-quickpay", "error",
+        "quick-pay fee " + centsStr(load.feeCents) + " was charged but the load is not marked quick pay"));
+    }
+    if (load.quickPay) {
+      if (load.feeCents <= 0n) {
+        findings.push(Finding(loadId, "quickpay-no-fee", "warning",
+          "load is marked quick pay but no quick-pay fee is recorded"));
+      } else if (feeExceedsPercent(load.feeCents, load.amountCents, feeCap)) {
+        findings.push(Finding(loadId, "fee-above-cap", "error",
+          "quick-pay fee " + centsStr(load.feeCents) + " is " +
+          centsStr(feePercentHundredths(load.amountCents, load.feeCents)) +
+          " percent of the " + centsStr(load.amountCents) + " invoice, above the " +
+          decStr(feeCap) + " percent cap"));
+      } else if (feeExceedsPercent(load.feeCents, load.amountCents, factorRate)) {
+        findings.push(Finding(loadId, "quickpay-costs-more-than-factoring", "warning",
+          "quick-pay fee " + centsStr(load.feeCents) + " is " +
+          centsStr(feePercentHundredths(load.amountCents, load.feeCents)) +
+          " percent of the " + centsStr(load.amountCents) + " invoice, more than factoring at " +
+          decStr(factorRate) + " percent (" +
+          centsStr(percentCostCents(load.amountCents, factorRate)) + ") would have cost"));
+      }
+    }
+    if (load.paidDate !== null && load.invoiceDate !== null) {
+      var daysToPay = load.paidDate.days - load.invoiceDate.days;
+      if (BigInt(daysToPay) > load.terms && !load.quickPay) {
+        findings.push(Finding(loadId, "late-payment-no-quickpay", "error",
+          "invoice was paid " + daysToPay + " days after invoicing, past the " +
+          load.terms.toString() + " day standard terms, with no quick pay"));
+      }
+    } else if (load.paidDate === null && load.invoiceDate !== null &&
+        BigInt(asOf.days - load.invoiceDate.days) > load.terms) {
+      findings.push(Finding(loadId, "unpaid-past-terms", "warning",
+        "invoice is still unpaid " + (asOf.days - load.invoiceDate.days) +
+        " days after invoicing, past the " + load.terms.toString() + " day standard terms"));
+    }
+  });
+  return findings;
+}
+function roundTenthsHalfEven(x) {
+  // Python round(x, 1) on a double: exact binary value rounded to one
+  // decimal, ties to even. Returns BigInt tenths.
+  if (!isFinite(x)) throw new Error("average out of range");
+  var buf = new DataView(new ArrayBuffer(8));
+  buf.setFloat64(0, x);
+  var bits = buf.getBigUint64(0);
+  var sign = (bits >> 63n) !== 0n;
+  var expBits = Number((bits >> 52n) & 0x7ffn);
+  var frac = bits & ((1n << 52n) - 1n);
+  var mant, e2;
+  if (expBits === 0) { mant = frac; e2 = -1074; }
+  else { mant = frac | (1n << 52n); e2 = expBits - 1075; }
+  // tenths = round(mant * 10 * 2^e2), ties to even.
+  var num = mant * 10n;
+  var tenths;
+  if (e2 >= 0) {
+    tenths = num << BigInt(e2);
+  } else {
+    var shift = BigInt(-e2);
+    var q = num >> shift;
+    var r = num - (q << shift);
+    var half = 1n << (shift - 1n);
+    if (r > half || (r === half && (q & 1n) === 1n)) q += 1n;
+    tenths = q;
+  }
+  return sign ? -tenths : tenths;
+}
+function tenthsStr(tenths) {
+  var neg = tenths < 0n;
+  var a = neg ? -tenths : tenths;
+  return (neg ? "-" : "") + (a / 10n).toString() + "." + (a % 10n).toString();
+}
+function summarize(loads, findings, asOf) {
+  var errors = 0, warnings = 0;
+  var ruleCounts = new Map();
+  findings.forEach(function (f) {
+    if (f.severity === "error") errors++; else warnings++;
+    ruleCounts.set(f.rule, (ruleCounts.get(f.rule) || 0) + 1);
+  });
+  var totalInvoiced = 0n, totalFees = 0n;
+  var brokers = new Map();
+  loads.forEach(function (load) {
+    totalInvoiced += load.amountCents;
+    totalFees += load.feeCents;
+    if (!brokers.has(load.broker)) {
+      brokers.set(load.broker, { loads: 0, invoiced: 0n, fees: 0n, paid: 0, daysTotal: 0, late: 0 });
+    }
+    var entry = brokers.get(load.broker);
+    entry.loads++;
+    entry.invoiced += load.amountCents;
+    entry.fees += load.feeCents;
+    if (load.paidDate !== null && load.invoiceDate !== null) {
+      var days = load.paidDate.days - load.invoiceDate.days;
+      entry.paid++;
+      entry.daysTotal += days;
+      if (BigInt(days) > load.terms && !load.quickPay) entry.late++;
+    }
+  });
+  var feeTable = [], daysTable = [];
+  Array.from(brokers.keys()).sort(cmpPyStr).forEach(function (broker) {
+    var entry = brokers.get(broker);
+    var aboveCap = 0;
+    findings.forEach(function (f) {
+      if (f.rule !== "fee-above-cap") return;
+      var any = loads.some(function (l) { return l.id === f.load && l.broker === broker; });
+      if (any) aboveCap++;
+    });
+    feeTable.push({
+      broker: broker, loads: entry.loads, invoiced: entry.invoiced, fees: entry.fees,
+      avgFeePercent: feePercentHundredths(entry.invoiced, entry.fees), aboveCap: aboveCap
+    });
+    daysTable.push({
+      broker: broker, paid: entry.paid,
+      avgDaysTenths: entry.paid ? roundTenthsHalfEven(entry.daysTotal / entry.paid) : null,
+      late: entry.late
+    });
+  });
+  return {
+    referenceDate: isoDateStr(asOf), loads: loads.length, findings: findings.length,
+    errors: errors, warnings: warnings, totalInvoiced: totalInvoiced, totalFees: totalFees,
+    ruleCounts: ruleCounts, feeTable: feeTable, daysTable: daysTable
+  };
+}
+function renderText(findings, summary) {
+  var lines = findings.map(findingStr);
+  lines.push("");
+  lines.push("Loads: " + summary.loads + ", findings: " + summary.findings +
+    ", errors: " + summary.errors + ", warnings: " + summary.warnings);
+  lines.push("Total invoiced: " + centsStr(summary.totalInvoiced) +
+    ", total quick-pay fees: " + centsStr(summary.totalFees));
+  Array.from(summary.ruleCounts.keys()).sort(cmpPyStr).forEach(function (rule) {
+    lines.push(rule + ": " + summary.ruleCounts.get(rule));
+  });
+  lines.push("");
+  lines.push("Per-broker fees:");
+  lines.push(padRightCp("broker", 16) + " " + padLeftCp("loads", 5) + " " +
+    padLeftCp("invoiced", 12) + " " + padLeftCp("fees", 12) + " " +
+    padLeftCp("avg fee %", 8) + " " + padLeftCp("above cap", 9));
+  summary.feeTable.forEach(function (row) {
+    lines.push(padRightCp(truncCp(row.broker, 16), 16) + " " + padLeftCp(String(row.loads), 5) + " " +
+      padLeftCp(centsStr(row.invoiced), 12) + " " + padLeftCp(centsStr(row.fees), 12) + " " +
+      padLeftCp(centsStr(row.avgFeePercent), 8) + " " + padLeftCp(String(row.aboveCap), 9));
+  });
+  lines.push("");
+  lines.push("Per-broker days to pay:");
+  lines.push(padRightCp("broker", 16) + " " + padLeftCp("paid", 5) + " " +
+    padLeftCp("avg days to pay", 15) + " " + padLeftCp("late", 5));
+  summary.daysTable.forEach(function (row) {
+    lines.push(padRightCp(truncCp(row.broker, 16), 16) + " " + padLeftCp(String(row.paid), 5) + " " +
+      padLeftCp(row.avgDaysTenths !== null ? tenthsStr(row.avgDaysTenths) : "-", 15) + " " +
+      padLeftCp(String(row.late), 5));
+  });
+  if (summary.findings === 0) {
+    lines.push("");
+    lines.push("All loads clean.");
+  }
+  return lines.join("\n") + "\n";
+}
+function renderJson(findings, summary) {
+  var ruleCounts = {};
+  summary.ruleCounts.forEach(function (v, k) { ruleCounts[k] = v; });
+  var report = {
+    reference_date: summary.referenceDate,
+    loads: summary.loads,
+    findings: summary.findings,
+    errors: summary.errors,
+    warnings: summary.warnings,
+    total_invoiced: centsStr(summary.totalInvoiced),
+    total_fees: centsStr(summary.totalFees),
+    rule_counts: ruleCounts,
+    fee_table: summary.feeTable.map(function (row) {
+      return {
+        broker: row.broker, loads: row.loads, invoiced: centsStr(row.invoiced),
+        fees: centsStr(row.fees), avg_fee_percent: centsStr(row.avgFeePercent),
+        above_cap: row.aboveCap
+      };
+    }),
+    days_table: summary.daysTable.map(function (row) {
+      return {
+        broker: row.broker, paid: row.paid,
+        avg_days_to_pay: row.avgDaysTenths !== null ? { __raw: tenthsStr(row.avgDaysTenths) } : null,
+        late: row.late
+      };
+    }),
+    findings_list: findings.map(function (f) {
+      return { load: f.load, rule: f.rule, severity: f.severity, message: f.message };
+    })
+  };
+  return pyJson(report, 0) + "\n";
+}
+function parsePercentOption(v, flagName) {
+  if (v === undefined || v === null || v === "") return { c: 3n, e: 0, neg: false };
+  var d = parseDecimalStr(String(v));
+  if (d === null) {
+    throw new Error("argument " + flagName + ": " + pyRepr(String(v)) + " is not a valid percent");
+  }
+  if (d.inf < 0 || (!d.inf && d.neg && d.c !== 0n)) {
+    throw new Error("argument " + flagName + ": value must be at least 0");
+  }
+  return d;
+}
+window.runTool = function (csvText, options) {
+  options = options || {};
+  try {
+    var feeCap = parsePercentOption(options.feeCap, "--fee-cap");
+    var factorRate = parsePercentOption(options.factorRate, "--factor-rate");
+    var asOf;
+    if (options.asOf === undefined || options.asOf === null || String(options.asOf) === "") {
+      var now = new Date();
+      asOf = { y: now.getFullYear(), mo: now.getMonth() + 1, d: now.getDate() };
+      asOf.days = daysFromCivil(asOf.y, asOf.mo, asOf.d);
+    } else {
+      asOf = parseIsoDate(String(options.asOf));
+      if (asOf === null) {
+        return "ERROR: --as-of " + pyRepr(String(options.asOf)) + " is not a valid ISO date YYYY-MM-DD\n";
+      }
+    }
+    var parsed = parseLoads(csvText === undefined || csvText === null ? "" : String(csvText), asOf);
+    var findings = parsed.findings.concat(audit(parsed.loads, asOf, feeCap, factorRate));
+    var summary = summarize(parsed.loads, findings, asOf);
+    var report = options.json ? renderJson(findings, summary) : renderText(findings, summary);
+    if (options.check && !options.json) {
+      var failed = summary.errors > 0 || (options.strict && summary.warnings > 0);
+      if (failed) {
+        var reasons = [];
+        if (summary.errors > 0) reasons.push(summary.errors + " error(s) found");
+        if (options.strict && summary.warnings > 0) reasons.push(summary.warnings + " warning(s) found");
+        report += "CHECK FAILED: " + reasons.join("; ") + "\n";
+      } else {
+        report += "CHECK PASSED: no errors found" + (options.strict ? " and no warnings found" : "") + "\n";
+      }
+    }
+    return report;
+  } catch (e) {
+    return "ERROR: " + e.message + "\n";
+  }
+};
+function pyJsonEscape(s) {
+  var out = '"';
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i), ch = s[i];
+    if (ch === '"') out += '\\"';
+    else if (ch === "\\") out += "\\\\";
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (ch === "\b") out += "\\b";
+    else if (ch === "\f") out += "\\f";
+    else if (c < 0x20 || c > 0x7e) {
+      var hex = c.toString(16);
+      while (hex.length < 4) hex = "0" + hex;
+      out += "\\u" + hex;
+    } else out += ch;
+  }
+  return out + '"';
+}
+function pyJson(value, ind) {
+  var pad = " ".repeat(ind), pad2 = " ".repeat(ind + 2);
+  if (value === null) return "null";
+  if (value === true) return "true";
+  if (value === false) return "false";
+  if (typeof value === "bigint") return value.toString();
+  if (value && value.__raw !== undefined) return value.__raw;
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") return pyJsonEscape(value);
+  if (Array.isArray(value)) {
+    if (!value.length) return "[]";
+    return "[\n" + value.map(function (item) {
+      return pad2 + pyJson(item, ind + 2);
+    }).join(",\n") + "\n" + pad + "]";
+  }
+  var keys = Object.keys(value);
+  if (!keys.length) return "{}";
+  return "{\n" + keys.map(function (k) {
+    return pad2 + pyJsonEscape(k) + ": " + pyJson(value[k], ind + 2);
+  }).join(",\n") + "\n" + pad + "}";
+}
+</script>
+<script>
+var SAMPLE = "load_id,broker,invoice_amount,invoice_date,paid_date,payment_method,quick_pay,quick_pay_fee,standard_terms_days\nB-101,TQL,2000,2026-10-05,2026-10-06,quick pay,yes,100,30\nB-102,TQL,2500,2026-10-08,2026-10-09,quick pay,yes,75,30\nB-103,J.B. Hunt,1800,2026-10-10,2026-10-12,quick pay,yes,27,30\nB-104,Landstar,3000,2026-10-12,2026-11-15,standard,no,0,30\nB-105,Landstar,1500,2026-10-15,2026-11-14,standard,no,0,30\nB-106,Coyote,2200,2026-10-18,2026-10-20,quick pay,yes,88,30\nB-101,TQL,2000,2026-10-05,2026-10-07,standard,no,0,30\nB-108,XPO,4000,2026-10-20,2026-10-22,factoring,yes,120,30\nB-109,XPO,3500,2026-10-22,2026-10-25,factoring,no,0,30\nB-110,C.H. Robinson,1200,2026-10-25,2026-10-26,quick pay,yes,48,30\nB-111,C.H. Robinson,5000,2026-10-28,2026-10-30,quick pay,yes,125,30\nB-112,Echo,2800,2026-11-01,,standard,no,0,30\nB-113,Echo,2600,2026-10-01,,standard,no,0,30\nB-114,TQL,1900,2026-11-05,2026-11-04,standard,no,0,30\nB-115,Coyote,2100,2026-11-06,2026-11-20,standard,no,0,30\nB-116,Landstar,3200,2026-11-08,2026-11-09,quick pay,yes,,30\nB-117,J.B. Hunt,1700,2026-11-09,2026-11-10,standard,no,25,30\nB-118,Coyote,2100,2026-13-01,2026-11-11,standard,no,0,30\nB-119,Landstar,abc,2026-11-10,2026-11-12,standard,no,0,30\nB-120,,2400,2026-11-10,2026-11-12,standard,no,0,30\nB-121,Echo,2400,2026-11-10,2026-11-12,standard,maybe,0,30\nB-122,TQL,2000,2026-11-12,2026-11-17,quick pay,yes,40,30\nB-123,C.H. Robinson,900,2026-11-13,2026-11-14,quick pay,yes,27,30\nB-124,XPO,6000,2026-11-14,2026-11-16,quick pay,yes,300,30\nB-125,Landstar,1100,2026-11-15,,standard,no,0,15\nB-126,Coyote,1500,2026-11-16\nB-127,Coyote,0,2026-11-16,2026-11-17,standard,no,0,30\nB-128,Coyote,1300,2026-11-16,2026-11-17,standard,no,-10,30\nB-129,Echo,1300,2026-11-16,2026-11-17,standard,no,0,30\nB-130,TQL,4500,2026-11-17,2026-11-18,quick pay,yes,90,45\nB-131,XPO,2750,2026-10-20,2026-11-18,standard,no,0,30\nB-132,Echo,1600,2026-11-20,,standard,no,0,30\n";
+var inputEl = document.getElementById("input");
+var outEl = document.getElementById("out");
+var formatEl = document.getElementById("opt-format");
+var asOfEl = document.getElementById("opt-asof");
+var feeCapEl = document.getElementById("opt-feecap");
+var factorEl = document.getElementById("opt-factor");
+var checkEl = document.getElementById("opt-check");
+var lastReport = "";
+function readFileInto(el, input) {
+  input.addEventListener("change", function (ev) {
+    var f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function () { el.value = String(reader.result || ""); };
+    reader.readAsText(f);
+  });
+}
+readFileInto(inputEl, document.getElementById("file"));
+function runNow() {
+  var options = {
+    feeCap: feeCapEl.value,
+    factorRate: factorEl.value,
+    asOf: asOfEl.value,
+    json: formatEl.value === "json",
+    check: checkEl.value !== "off",
+    strict: checkEl.value === "strict"
+  };
+  try {
+    lastReport = window.runTool(inputEl.value, options);
+    outEl.textContent = lastReport;
+  } catch (e) {
+    lastReport = "ERROR: " + e.message + "\n";
+    outEl.textContent = lastReport;
+  }
+}
+function loadSample() {
+  inputEl.value = SAMPLE;
+  feeCapEl.value = "3";
+  factorEl.value = "3";
+  asOfEl.value = "2026-11-18";
+}
+document.getElementById("sample").addEventListener("click", function () {
+  loadSample();
+  runNow();
+});
+document.getElementById("run").addEventListener("click", runNow);
+document.getElementById("download").addEventListener("click", function () {
+  var text = lastReport || outEl.textContent;
+  var blob = new Blob([text], { type: "text/plain" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = formatEl.value === "json" ? "broker-quickpay-report.json" : "broker-quickpay-report.txt";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+});
+loadSample();
+runNow();
+</script>
+</body>
+</html>

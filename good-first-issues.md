@@ -17,9 +17,7 @@ change, only the new totals are added.
 
 Difficulty: easy
 
-Acceptance criteria:
-
-* The sample with `--fee-cap 5 --factor-rate 2` shows a total
+Acceptance criteria: * The sample with `--fee-cap 5 --factor-rate 2` shows a total
   savings figure that matches the 8 factoring warnings by hand.
 * The fee table gains a savings column with the same per-broker
   totals.
@@ -43,9 +41,7 @@ surrounding spaces.
 
 Difficulty: easy
 
-Acceptance criteria:
-
-* `--on-time-brokers "Landstar"` removes the B-104 late-payment
+Acceptance criteria: * `--on-time-brokers "Landstar"` removes the B-104 late-payment
   finding from the sample and leaves every other finding alone.
 * A broker name with different casing still matches.
 * The flag works with `--json` output too.
@@ -67,9 +63,7 @@ duplicate-payment rule.
 
 Difficulty: medium
 
-Acceptance criteria:
-
-* An export with the same load id at 2000.00 and 2100.00 produces
+Acceptance criteria: * An export with the same load id at 2000.00 and 2100.00 produces
   a warning naming the load and both amounts.
 * The same load id twice at the same amount produces no warning.
 * The warning is a warning, not an error, so `--check` still
@@ -90,9 +84,7 @@ because they are outside the audit.
 
 Difficulty: medium
 
-Acceptance criteria:
-
-* `--broker TQL` on the sample audits only the 6 TQL loads and
+Acceptance criteria: * `--broker TQL` on the sample audits only the 6 TQL loads and
   reports only TQL findings.
 * The fee table and days-to-pay table show only the matched
   broker.
