@@ -370,6 +370,21 @@ class TestDuplicatesAndFactored(unittest.TestCase):
         self.assertEqual(rules(findings),
                          ["duplicate-payment", "duplicate-payment"])
 
+    def test_same_load_different_amounts_warns(self):
+        text = (HEADER + one_row(amount="2000.00")
+                + one_row(amount="2100.00", paid_date=""))
+        _, findings = audit_text(text)
+        self.assertEqual(rules(findings), ["amount-mismatch"])
+        self.assertEqual(findings[0].severity, "warning")
+        self.assertIn("2000.00", findings[0].message)
+        self.assertIn("2100.00", findings[0].message)
+
+    def test_same_load_same_amount_no_warning(self):
+        text = (HEADER + one_row(amount="2000.00")
+                + one_row(amount="2000", paid_date=""))
+        _, findings = audit_text(text)
+        self.assertEqual(findings, [])
+
     def test_factored_with_fee_is_error(self):
         _, findings = audit_text(HEADER + one_row(
             method="factoring", fee="40"))
