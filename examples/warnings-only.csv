@@ -1,0 +1,5 @@
+load_id,broker,invoice_amount,invoice_date,paid_date,payment_method,quick_pay,quick_pay_fee,standard_terms_days
+W-201,Echo,2600,2026-10-01,,standard,no,0,30
+W-202,Landstar,3200,2026-11-08,2026-11-09,quick pay,yes,,30
+W-203,Echo,2400,2026-11-10,2026-11-12,standard,maybe,0,30
+W-204,TQL,2000,2026-11-12,2026-11-17,quick pay,yes,40,30
