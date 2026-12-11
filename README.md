@@ -81,6 +81,7 @@ factoring cost passes the factoring comparison the same way.
 | `quickpay-costs-more-than-factoring` | warning | Fee is within the cap but above `--factor-rate` (default 3) of the invoice |
 | `late-payment-no-quickpay` | error | Paid more than standard terms days after invoicing, with no quick pay |
 | `duplicate-payment` | error | Second or later paid row for the same load id |
+| `amount-mismatch` | warning | Same load id invoiced at more than one amount |
 | `quickpay-fee-on-factored` | error | Quick-pay fee above 0 on a factored invoice |
 | `fee-without-quickpay` | error | Quick-pay fee above 0 but the load is not marked quick pay |
 | `quickpay-no-fee` | warning | Load is marked quick pay but no fee is recorded |

@@ -359,12 +359,21 @@ def audit(loads, as_of, fee_cap, factor_rate):
     """Audit parsed loads, returning a list of findings."""
     findings = []
     paid_ids = set()
+    first_amounts = {}
+    mismatch_warned = set()
     for load in loads:
         load_id = load["id"]
         amount = load["amount"]
         fee = load["fee"]
         invoice_date = load["invoice_date"]
         paid_date = load["paid_date"]
+        first = first_amounts.setdefault(load_id, amount)
+        if amount != first and load_id not in mismatch_warned:
+            mismatch_warned.add(load_id)
+            findings.append(Finding(
+                load_id, "amount-mismatch", "warning",
+                "load %s was invoiced at both %s and %s"
+                % (load_id, first, amount)))
         if paid_date is not None:
             if load_id in paid_ids:
                 findings.append(Finding(
